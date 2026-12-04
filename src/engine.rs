@@ -45,19 +45,42 @@ pub fn parse(filename: &str, bytes: &[u8]) -> Result<ParsedDoc, String> {
     let mut txns: Vec<Transaction> = Vec::new();
     // US banks write 03/04/2026 for March 4; most others mean 3 April. Decide once per statement.
     let date_order = util::detect_date_order(&extracted.raw_text_sample(512 * 1024));
+    let summary = statement_summary(&extracted.raw_text_sample(512 * 1024));
     util::with_date_order(date_order, || {
-        for block in &extracted.blocks {
-            match block {
-                Block::Table { source, rows } => table_to_txns(source, rows, &mut txns),
-                Block::Text { source, lines } => {
-                    if lines.iter().filter(|l| l.to_lowercase().contains("opening balance")).count() >= 2 {
-                        multi_account = true;
+        let read = |blocks: &[Block], txns: &mut Vec<Transaction>, multi: &mut bool| {
+            for block in blocks {
+                match block {
+                    Block::Table { source, rows } => table_to_txns(source, rows, txns),
+                    Block::Text { source, lines } => {
+                        if lines.iter().filter(|l| l.to_lowercase().contains("opening balance")).count() >= 2 {
+                            *multi = true;
+                        }
+                        text_to_txns(source, lines, txns);
                     }
-                    text_to_txns(source, lines, &mut txns);
                 }
+            }
+        };
+        read(&extracted.blocks, &mut txns, &mut multi_account);
+        if !extracted.alt_blocks.is_empty() {
+            let (mut alt, mut alt_multi) = (Vec::new(), false);
+            read(&extracted.alt_blocks, &mut alt, &mut alt_multi);
+            if reading_score(&alt, summary) > reading_score(&txns, summary) {
+                txns = alt;
+                multi_account = alt_multi;
             }
         }
     });
+    // The statement's own totals are the ground truth; say so when we disagree.
+    if let (Some((s_out, s_in)), false) = (summary, txns.is_empty()) {
+        let (p_in, p_out) = totals(&txns);
+        let off = |a: f64, b: f64| (a - b).abs() > (b * 0.01).max(1.0);
+        if off(p_in, s_in) || off(p_out, s_out) {
+            warnings.push(format!(
+                "Heads up: this statement's own summary says {} in and {} out, but we read {} in and {} out. Some rows may be misread; please send us the file so we can fix it.",
+                fmt_money(&currency.symbol, s_in), fmt_money(&currency.symbol, s_out), fmt_money(&currency.symbol, p_in), fmt_money(&currency.symbol, p_out)
+            ));
+        }
+    }
     if txns.is_empty() {
         warnings.push(
             "No transactions could be parsed from this file. Check that it contains tabular or line-based statement data.".into(),
@@ -752,11 +775,34 @@ pub(crate) fn text_to_txns(source: &str, lines: &[String], out: &mut Vec<Transac
             }
         }
         let starts: Vec<usize> = ROW_START.find_iter(&joined).map(|m| m.start()).collect();
+        let mut opay = Vec::new();
+        let mut dashed = 0usize;
         for w in 0..starts.len() {
             let s = starts[w];
             let e = if w + 1 < starts.len() { starts[w + 1] } else { joined.len() };
             let row: String = joined[s..e].split_whitespace().collect::<Vec<_>>().join(" ");
-            parse_statement_row(source, w, &row, out);
+            if row.split(' ').any(|t| t == "--") {
+                dashed += 1;
+            }
+            parse_statement_row(source, w, &row, &mut opay);
+        }
+        // OPay marks empty debit/credit cells with "--": that layout is unambiguous.
+        if dashed * 2 >= starts.len() {
+            out.extend(opay);
+            return;
+        }
+        // Other banks print the same "02 Jul 2026 10:15:23" dates in a normal column
+        // layout (Moniepoint, etc.). Read it that way too and keep the reading that
+        // reconciles: balances that chain, totals that match the statement's summary.
+        let mut cols = Vec::new();
+        if lines.iter().filter(|l| !strict_amounts(l).is_empty()).count() >= 3 {
+            statement_lines_to_txns(source, lines, &mut cols);
+        }
+        let summary = statement_summary(&lines.join("\n"));
+        if reading_score(&cols, summary) > reading_score(&opay, summary) {
+            out.extend(cols);
+        } else {
+            out.extend(opay);
         }
         return;
     }
@@ -1229,6 +1275,51 @@ const CREDIT_WORDS: &[&str] = &[
     "deposit", "credit", "salary", "transfer from", "payment from", "received", "refund", "reversal",
     "inflow", "paid in", "received from", "interest", "income", "lodgement", "cashback",
 ];
+/// "Total Debits 2,154,988.75" / "Total Credits 2,154,990.35" printed on the statement itself.
+/// Returns (total out, total in) when both are found.
+fn statement_summary(text: &str) -> Option<(f64, f64)> {
+    static OUT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)total\s+(?:debits?|withdrawals?|money\s+out|outflows?|paid\s+out)\s*(?:\([^)]*\))?\s*[:\-]?\s*[^\d\n]{0,6}(\d[\d,]*\.\d{2})").unwrap());
+    static IN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)total\s+(?:credits?|deposits?|lodgements?|money\s+in|inflows?|paid\s+in)\s*(?:\([^)]*\))?\s*[:\-]?\s*[^\d\n]{0,6}(\d[\d,]*\.\d{2})").unwrap());
+    let grab = |re: &Regex| re.captures(text).and_then(|c| util::parse_amount(&c[1]).map(|m| m.magnitude()));
+    match (grab(&OUT), grab(&IN)) {
+        (Some(o), Some(i)) if o > 0.0 || i > 0.0 => Some((o, i)),
+        _ => None,
+    }
+}
+
+fn totals(txns: &[Transaction]) -> (f64, f64) {
+    let mut t = (0.0, 0.0);
+    for x in txns {
+        if x.direction == Direction::Credit { t.0 += x.amount } else { t.1 += x.amount }
+    }
+    t
+}
+
+/// How believable a reading is: rows whose running balance chains, plus a big bonus
+/// when the totals match the statement's own summary.
+/// Compared as (matches the summary, rows whose balance chains); the first reading wins ties.
+fn reading_score(txns: &[Transaction], summary: Option<(f64, f64)>) -> (bool, i64) {
+    if txns.is_empty() {
+        return (false, -1);
+    }
+    let cents = |x: f64| (x * 100.0).round() as i64;
+    let mut chained = 0i64;
+    for w in txns.windows(2) {
+        if let (Some(a), Some(b)) = (w[0].balance, w[1].balance) {
+            let signed = if w[1].direction == Direction::Credit { w[1].amount } else { -w[1].amount };
+            if (cents(a) + cents(signed) - cents(b)).abs() <= 1 || (cents(b) + cents(if w[0].direction == Direction::Credit { w[0].amount } else { -w[0].amount }) - cents(a)).abs() <= 1 {
+                chained += 1;
+            }
+        }
+    }
+    let matches = summary.map_or(false, |(s_out, s_in)| {
+        let (p_in, p_out) = totals(txns);
+        let close = |a: f64, b: f64| (a - b).abs() <= (b * 0.005).max(1.0);
+        close(p_in, s_in) && close(p_out, s_out)
+    });
+    (matches, chained)
+}
+
 /// A whole-word transaction type on the row ("DEBIT", "CREDIT", "DR", "CR"), when exactly one side appears.
 fn type_word(line: &str) -> Option<Direction> {
     let l = line.to_lowercase();

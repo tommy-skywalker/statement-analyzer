@@ -15,11 +15,14 @@ pub struct Extracted {
     pub parts: Vec<String>,
     pub blocks: Vec<Block>,
     pub warnings: Vec<String>,
+    /// Another reading of the same document (e.g. a PDF as layout text vs plain text).
+    /// The engine parses both and keeps whichever reconciles better.
+    pub alt_blocks: Vec<Block>,
 }
 
 impl Extracted {
     fn empty(kind: &str) -> Self {
-        Extracted { kind: kind.into(), parts: vec![], blocks: vec![], warnings: vec![] }
+        Extracted { kind: kind.into(), parts: vec![], blocks: vec![], warnings: vec![], alt_blocks: vec![] }
     }
 
     /// Concatenate everything into one text buffer (used for currency detection).
@@ -343,7 +346,13 @@ fn parse_pdf(filename: &str, bytes: &[u8]) -> Result<Extracted> {
 
     // Column statements (date / paid out / paid in / balance) need the page
     // layout to tell money out from money in, so prefer layout-preserving text.
+    // OPay-style wrapped rows read best as plain text; other banks that also print
+    // "02 Jul 2026 10:15:23" dates (Moniepoint, etc.) need the layout. Keep both and let
+    // the engine pick the reading whose balances and totals add up.
     let lines = if datetime_rows >= 5 {
+        if let Some(layout) = pdf_layout_lines(bytes).filter(has_text) {
+            e.alt_blocks.push(Block::Text { source: filename.to_string(), lines: layout });
+        }
         plain
     } else {
         pdf_layout_lines(bytes).filter(has_text).or(plain)

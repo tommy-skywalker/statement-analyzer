@@ -12,7 +12,7 @@ const MAX_MEMBER_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB per member
 const MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024; // 128 MiB decompressed total (zip-bomb guard)
 
 pub fn parse_zip(filename: &str, bytes: &[u8], depth: usize) -> Result<Extracted> {
-    let mut e = Extracted { kind: "zip".into(), parts: vec![], blocks: vec![], warnings: vec![] };
+    let mut e = Extracted { kind: "zip".into(), parts: vec![], blocks: vec![], warnings: vec![], alt_blocks: vec![] };
     let reader = Cursor::new(bytes);
     let mut zip = match zip::ZipArchive::new(reader) {
         Ok(z) => z,
@@ -57,7 +57,7 @@ pub fn parse_zip(filename: &str, bytes: &[u8], depth: usize) -> Result<Extracted
 /// RAR / 7z / tar via an external extractor written to a temp dir.
 pub fn parse_external(filename: &str, bytes: &[u8], depth: usize) -> Result<Extracted> {
     let kind = filename.rsplit('.').next().unwrap_or("archive").to_lowercase();
-    let mut e = Extracted { kind: kind.clone(), parts: vec![], blocks: vec![], warnings: vec![] };
+    let mut e = Extracted { kind: kind.clone(), parts: vec![], blocks: vec![], warnings: vec![], alt_blocks: vec![] };
 
     let tmp = match tempfile::tempdir() {
         Ok(t) => t,
