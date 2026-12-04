@@ -204,6 +204,97 @@ static DATE_FORMATS: &[&str] = &[
     "%Y%m%d",
 ];
 
+/// Month-first order for US-style statements: same list with m/d ahead of d/m.
+static DATE_FORMATS_MDY: &[&str] = &[
+    "%Y-%m-%d",
+    "%Y/%m/%d",
+    "%m/%d/%Y",
+    "%m-%d-%Y",
+    "%m/%d/%y",
+    "%m-%d-%y",
+    "%d/%m/%Y",
+    "%d-%m-%Y",
+    "%d.%m.%Y",
+    "%d %b %Y",
+    "%d-%b-%Y",
+    "%d %B %Y",
+    "%b %d, %Y",
+    "%B %d, %Y",
+    "%d-%b-%y",
+    "%d %b %y",
+    "%Y%m%d",
+];
+
+/// Whether numeric dates like 03/04/2026 mean 3 April (day first) or March 4 (month first).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DateOrder {
+    DayFirst,
+    MonthFirst,
+}
+
+thread_local! {
+    static DATE_ORDER: std::cell::Cell<DateOrder> = const { std::cell::Cell::new(DateOrder::DayFirst) };
+}
+
+/// Run `f` with numeric dates read in `order` (per statement, on this thread).
+pub fn with_date_order<R>(order: DateOrder, f: impl FnOnce() -> R) -> R {
+    let prev = DATE_ORDER.with(|c| c.replace(order));
+    let out = f();
+    DATE_ORDER.with(|c| c.set(prev));
+    out
+}
+
+static NUMERIC_DATE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(\d{1,2})[/\-](\d{1,2})[/\-](\d{4}|\d{2})\b").unwrap());
+
+/// Decide whether a statement writes numeric dates day first or month first.
+/// 1. Any date with a first part over 12 proves day first; a second part over 12 proves month first.
+/// 2. If every date is ambiguous (both parts 12 or under), pick the reading that keeps the
+///    dates in order, since statements list transactions chronologically.
+/// 3. Still undecided: day first (the international default).
+pub fn detect_date_order(text: &str) -> DateOrder {
+    let (mut dmy, mut mdy) = (0usize, 0usize);
+    let mut pairs: Vec<(u32, u32, i32)> = Vec::new();
+    for cap in NUMERIC_DATE.captures_iter(text).take(5000) {
+        let a: u32 = cap[1].parse().unwrap_or(0);
+        let b: u32 = cap[2].parse().unwrap_or(0);
+        let y: i32 = cap[3].parse().unwrap_or(0);
+        let y = if y < 100 { 2000 + y } else { y };
+        if a == 0 || b == 0 || a > 31 || b > 31 || !(1990..=2100).contains(&y) {
+            continue;
+        }
+        if a > 12 && b <= 12 {
+            dmy += 1;
+        } else if b > 12 && a <= 12 {
+            mdy += 1;
+        }
+        pairs.push((a, b, y));
+    }
+    if dmy != mdy {
+        return if mdy > dmy { DateOrder::MonthFirst } else { DateOrder::DayFirst };
+    }
+    // All ambiguous: count how often each reading steps backwards in time.
+    let disorder = |month_first: bool| -> usize {
+        let ds: Vec<NaiveDate> = pairs
+            .iter()
+            .filter_map(|&(a, b, y)| if month_first { NaiveDate::from_ymd_opt(y, a, b) } else { NaiveDate::from_ymd_opt(y, b, a) })
+            .collect();
+        let (mut up, mut down) = (0usize, 0usize);
+        for w in ds.windows(2) {
+            if w[1] > w[0] {
+                up += 1;
+            } else if w[1] < w[0] {
+                down += 1;
+            }
+        }
+        up.min(down)
+    };
+    if pairs.len() >= 3 && disorder(true) < disorder(false) {
+        DateOrder::MonthFirst
+    } else {
+        DateOrder::DayFirst
+    }
+}
+
 /// Try to parse a cell that should be a date.
 pub fn parse_date(raw: &str) -> Option<NaiveDate> {
     let s = raw.trim();
@@ -213,7 +304,8 @@ pub fn parse_date(raw: &str) -> Option<NaiveDate> {
     // Drop a trailing clock time ("05/10/2026 12:34", "2026-10-05T12:34:56Z").
     let s = TRAILING_TIME.replace(s, "");
     let s = s.trim().trim_end_matches('T');
-    for fmt in DATE_FORMATS {
+    let formats = if DATE_ORDER.with(|c| c.get()) == DateOrder::MonthFirst { DATE_FORMATS_MDY } else { DATE_FORMATS };
+    for fmt in formats {
         if let Ok(d) = NaiveDate::parse_from_str(s, fmt) {
             if reasonable(d) {
                 return Some(d);

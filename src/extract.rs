@@ -435,13 +435,22 @@ fn parse_unknown(filename: &str, bytes: &[u8]) -> Result<Extracted> {
 }
 
 /// Decode bytes to a String, honouring a UTF-8/UTF-16 BOM, else falling back
-/// to a lossy UTF-8 / Windows-1252 decode.
+/// to Shift_JIS (Japanese bank exports) or Windows-1252.
 pub fn decode_text(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8_lossy(&bytes[3..]).into_owned();
     }
     if let Ok(s) = std::str::from_utf8(bytes) {
         return s.to_string();
+    }
+    // Japanese banks usually export Shift_JIS. Use it only when it decodes
+    // cleanly into real Japanese text; otherwise Windows-1252 (UK/European exports).
+    let (sjis, _, sjis_errors) = encoding_rs::SHIFT_JIS.decode(bytes);
+    if !sjis_errors {
+        let cjk = sjis.chars().filter(|c| ('\u{3040}'..='\u{30ff}').contains(c) || ('\u{4e00}'..='\u{9fff}').contains(c)).count();
+        if cjk >= 4 {
+            return sjis.into_owned();
+        }
     }
     let (cow, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
     cow.into_owned()

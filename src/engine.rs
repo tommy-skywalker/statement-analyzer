@@ -43,17 +43,21 @@ pub fn parse(filename: &str, bytes: &[u8]) -> Result<ParsedDoc, String> {
     let mut warnings = extracted.warnings.clone();
     let mut multi_account = false;
     let mut txns: Vec<Transaction> = Vec::new();
-    for block in &extracted.blocks {
-        match block {
-            Block::Table { source, rows } => table_to_txns(source, rows, &mut txns),
-            Block::Text { source, lines } => {
-                if lines.iter().filter(|l| l.to_lowercase().contains("opening balance")).count() >= 2 {
-                    multi_account = true;
+    // US banks write 03/04/2026 for March 4; most others mean 3 April. Decide once per statement.
+    let date_order = util::detect_date_order(&extracted.raw_text_sample(512 * 1024));
+    util::with_date_order(date_order, || {
+        for block in &extracted.blocks {
+            match block {
+                Block::Table { source, rows } => table_to_txns(source, rows, &mut txns),
+                Block::Text { source, lines } => {
+                    if lines.iter().filter(|l| l.to_lowercase().contains("opening balance")).count() >= 2 {
+                        multi_account = true;
+                    }
+                    text_to_txns(source, lines, &mut txns);
                 }
-                text_to_txns(source, lines, &mut txns);
             }
         }
-    }
+    });
     if txns.is_empty() {
         warnings.push(
             "No transactions could be parsed from this file. Check that it contains tabular or line-based statement data.".into(),
@@ -308,6 +312,70 @@ struct ColMap {
     type_ind: Option<usize>,
 }
 
+/// Column titles from non-English statements, mapped to the English words the
+/// header logic understands. Matched against the lowercased, accent-free title:
+/// `=` entries must match the whole title, the rest may appear anywhere in it.
+static HEADER_ALIASES: &[(&str, &str)] = &[
+    // Japanese
+    ("お取引日", "date"), ("取引日", "date"), ("年月日", "date"), ("日付", "date"),
+    ("お引出し", "paid out"), ("お支払", "paid out"), ("出金", "paid out"), ("支払", "paid out"),
+    ("お預入れ", "paid in"), ("預入", "paid in"), ("入金", "paid in"),
+    ("差引残高", "balance"), ("残高", "balance"), ("摘要", "description"), ("お取引内容", "description"), ("内容", "description"), ("金額", "amount"),
+    // Chinese
+    ("交易日期", "date"), ("记账日期", "date"), ("日期", "date"), ("支出", "paid out"), ("收入", "paid in"), ("存入", "paid in"),
+    ("余额", "balance"), ("餘額", "balance"), ("交易摘要", "description"), ("交易描述", "description"), ("金额", "amount"),
+    // Korean
+    ("거래일", "date"), ("출금", "paid out"), ("입금", "paid in"), ("잔액", "balance"), ("적요", "description"), ("내용", "description"), ("금액", "amount"),
+    // German
+    ("buchungstag", "date"), ("buchungsdatum", "date"), ("wertstellung", "date"), ("valuta", "date"), ("=datum", "date"),
+    ("verwendungszweck", "description"), ("buchungstext", "description"), ("beschreibung", "description"), ("empfanger", "payee"), ("auftraggeber", "payee"),
+    ("betrag", "amount"), ("kontostand", "balance"), ("=saldo", "balance"), ("=soll", "paid out"), ("=haben", "paid in"),
+    ("belastung", "paid out"), ("auszahlung", "paid out"), ("gutschrift", "paid in"), ("einzahlung", "paid in"),
+    // French
+    ("date operation", "date"), ("date valeur", "date"), ("libelle", "description"), ("montant", "amount"), ("=solde", "balance"),
+    // Spanish / Portuguese / Italian
+    ("fecha", "date"), ("=data", "date"), ("data movimento", "date"), ("data operazione", "date"),
+    ("concepto", "description"), ("descripcion", "description"), ("descricao", "description"), ("historico", "description"), ("descrizione", "description"),
+    ("cargo", "paid out"), ("retiro", "paid out"), ("addebit", "paid out"), ("uscite", "paid out"),
+    ("abono", "paid in"), ("deposito", "paid in"), ("accredit", "paid in"), ("entrate", "paid in"),
+    ("importe", "amount"), ("=monto", "amount"), ("=valor", "amount"), ("importo", "amount"), ("saldo", "balance"),
+    // Dutch
+    ("omschrijving", "description"), ("bedrag", "amount"), ("=af", "paid out"), ("=bij", "paid in"),
+];
+
+/// Lowercase a column title, drop accents, and translate known foreign titles.
+fn canon_header(raw: &str) -> String {
+    let l: String = raw
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            'ß' => 's',
+            '\u{3000}' => ' ',
+            _ => c,
+        })
+        .collect();
+    let l = l.trim().trim_end_matches([':', '.']).trim().to_string();
+    // English titles (and mixed ones like "Debit (GBP)") keep their own words.
+    for (alias, english) in HEADER_ALIASES {
+        let hit = match alias.strip_prefix('=') {
+            Some(exact) => l == exact,
+            None => l.contains(alias),
+        };
+        if hit {
+            return english.to_string();
+        }
+    }
+    l
+}
+
 fn header_score(cells: &[String]) -> u32 {
     // A header row never contains real data: a parseable date means this is a data row.
     if cells.iter().any(|c| util::parse_date(c).is_some()) {
@@ -315,8 +383,8 @@ fn header_score(cells: &[String]) -> u32 {
     }
     let mut s = 0;
     for c in cells {
-        let l = c.to_lowercase();
-        let l = l.trim();
+        let l = canon_header(c);
+        let l = l.as_str();
         for kw in [
             "date", "description", "narration", "narrative", "details", "particular", "transaction",
             "debit", "withdrawal", "credit", "deposit", "amount", "balance", "value",
@@ -359,8 +427,8 @@ fn map_header(cells: &[String]) -> ColMap {
     let mut m = ColMap::default();
     let mut best_desc = 0u8;
     for (i, c) in cells.iter().enumerate() {
-        let l = c.to_lowercase();
-        let l = l.trim();
+        let l = canon_header(c);
+        let l = l.as_str();
         if l.is_empty() {
             continue;
         }
@@ -1239,8 +1307,14 @@ fn duration_between(a: NaiveDate, b: NaiveDate) -> DurationBreakdown {
             plural(rem_months)
         )
     } else if months >= 1 {
-        let rem_days = days - months * 30;
-        format!("{months} month{} {} day{}", plural(months), rem_days.max(0), plural(rem_days.max(0)))
+        // Days left after stepping whole calendar months from the first date (never "4 months 32 days").
+        let anchor = first.checked_add_months(chrono::Months::new(months as u32)).unwrap_or(first);
+        let rem_days = (last - anchor).num_days().max(0);
+        if rem_days == 0 {
+            format!("{months} month{}", plural(months))
+        } else {
+            format!("{months} month{} {rem_days} day{}", plural(months), plural(rem_days))
+        }
     } else if weeks >= 1 {
         let rem = days - weeks * 7;
         format!("{weeks} week{} {rem} day{}", plural(weeks), plural(rem))

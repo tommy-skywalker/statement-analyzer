@@ -15,6 +15,8 @@ mod util;
 mod wrapped;
 #[cfg(test)]
 mod uk_tests;
+#[cfg(test)]
+mod intl_tests;
 
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, State},
