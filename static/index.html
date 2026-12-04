@@ -620,6 +620,7 @@
 <script>
 // record this landing visit (who / when / where / referrer / device)
 (function(){ try{
+  if(localStorage.getItem("sa-notrack")==="1") return;
   var API=(window.API_BASE||"").replace(/\/+$/,"");
   var v=localStorage.getItem("sa-visitor");
   if(!v){ v=(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)); localStorage.setItem("sa-visitor",v); }

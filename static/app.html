@@ -612,10 +612,17 @@ function visitorId(){
   return v;
 }
 
+// Anonymous usage counts for the owner's stats page. Browsers that signed in to /admin are skipped.
+const NOTRACK = localStorage.getItem("sa-notrack")==="1";
+function act(event, detail){ if(NOTRACK) return; try{
+  fetch(API_BASE+"/api/track",{method:"POST",headers:{"Content-Type":"application/json"},keepalive:true,
+    body:JSON.stringify({visitor:visitorId(),event,detail:detail||""})}).catch(()=>{});
+}catch(e){} }
 // Record this page open (who / when / where / device).
-(function(){ try{
+(function(){ if(NOTRACK) return; try{
+  const demo=new URLSearchParams(location.search).get("demo")==="1";
   fetch(API_BASE+"/api/track",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({visitor:visitorId(),path:"/app",referrer:document.referrer})}).catch(()=>{});
+    body:JSON.stringify({visitor:visitorId(),path:demo?"/app (demo)":"/app",referrer:document.referrer})}).catch(()=>{});
 }catch(e){} })();
 
 /* ---------------- theme ---------------- */
@@ -1019,6 +1026,7 @@ function shareCardCanvas(){
 
 function doExport(fmt){
   if(!lastData)return;
+  act("export",fmt);
   const base=(lastData.file.name.replace(/\.[^.]+$/,'')||'analysis')+'-analysis';
   try{
     if(fmt==='card'){ shareCardCanvas().toBlob(b=>download(b,base+'-card.png'),'image/png'); return; }
@@ -1609,11 +1617,11 @@ const WR=(function(){
     return new Promise(res=>cv.toBlob(b=>res(b),"image/png"));
   }
   const fileName=()=>"statement-wrapped-"+pad2(idx+1)+"-"+slides[idx].id+".png";
-  async function save(){ download(await snapshot(),fileName()); }
+  async function save(){ act("wrapped_save"); download(await snapshot(),fileName()); }
   async function share(){
     const blob=await snapshot(),f=new File([blob],fileName(),{type:"image/png"});
-    try{ await navigator.share({files:[f],title:"My Statement Wrapped",text:"Made with statementanalyzer.xyz"}); }
-    catch(e){ if(e&&e.name!=="AbortError") download(blob,fileName()); }
+    try{ await navigator.share({files:[f],title:"My Statement Wrapped",text:"Made with statementanalyzer.xyz"}); act("wrapped_share"); }
+    catch(e){ if(e&&e.name!=="AbortError"){ act("wrapped_save"); download(blob,fileName()); } }
   }
   (function wire(){
     const stage=el("wrStage");let downAt=0;
@@ -1645,7 +1653,7 @@ const WR=(function(){
 
 async function fetchWrapped(){
   const r=await fetch(API_BASE+"/api/wrapped",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({cache_id:cacheId})});
+    body:JSON.stringify({cache_id:cacheId,visitor:NOTRACK?"":visitorId()})});
   return r.json();
 }
 let wrBusy=false;

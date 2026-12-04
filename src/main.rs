@@ -528,6 +528,7 @@ struct FeedbackBody {
 #[derive(Deserialize)]
 struct WrappedBody {
     cache_id: Option<String>,
+    visitor: Option<String>,
 }
 
 /// Story-style summary of a statement that was already parsed by /api/analyze.
@@ -547,8 +548,13 @@ async fn wrapped_summary(
         return Json(json!({ "ok": false, "cache_miss": true, "error": "Session expired, re-analysing file." }))
             .into_response();
     };
+    // empty visitor = the owner's browser (opted out of stats)
+    let visitor = body.visitor.clone().filter(|v| !v.is_empty()).map(|v| sanitize_visitor(&v));
     match tokio::task::spawn_blocking(move || wrapped::build(&doc)).await {
-        Ok(Some(w)) => Json(w).into_response(),
+        Ok(Some(w)) => {
+            if let Some(v) = visitor { st.store.record_action(&v, "wrapped_built", ""); }
+            Json(w).into_response()
+        }
         Ok(None) => Json(json!({
             "ok": false,
             "error": "Not enough money in and out in this statement to build a Wrapped. Try a longer statement."
@@ -565,7 +571,13 @@ struct TrackBody {
     visitor: Option<String>,
     path: Option<String>,
     referrer: Option<String>,
+    /// A product action instead of a page view (see ACTIONS). Never search text or file content.
+    event: Option<String>,
+    detail: Option<String>,
 }
+
+const ACTIONS: &[&str] = &["wrapped_open", "wrapped_save", "wrapped_share", "export"];
+const EXPORT_FORMATS: &[&str] = &["pdf", "xlsx", "csv", "txt", "json", "card"];
 
 /// Record a page visit (who / when / where / device / referrer). Fired on load.
 async fn track(
@@ -579,6 +591,14 @@ async fn track(
         return StatusCode::NO_CONTENT.into_response();
     }
     let visitor = sanitize_visitor(&body.visitor.unwrap_or_default());
+    if let Some(ev) = body.event.as_deref() {
+        if let Some(kind) = ACTIONS.iter().find(|k| **k == ev) {
+            let d = body.detail.unwrap_or_default();
+            let detail = if *kind == "export" { EXPORT_FORMATS.iter().find(|f| **f == d).copied().unwrap_or("") } else { "" };
+            st.store.record_action(&visitor, kind, detail);
+        }
+        return StatusCode::NO_CONTENT.into_response();
+    }
     let path = clip(&body.path.unwrap_or_default(), 80);
     let referrer = clip(&referrer_host(&body.referrer.unwrap_or_default()), 120);
     let device = security::device_from_ua(headers.get("user-agent").and_then(|v| v.to_str().ok()));
@@ -715,7 +735,9 @@ async fn admin_stats(
 
     // Run the (potentially heavy) aggregation off the async runtime.
     let store = st.store.clone();
-    let stats = match tokio::task::spawn_blocking(move || store.stats()).await {
+    let days = q.get("days").and_then(|d| d.parse::<i64>().ok()).unwrap_or(7).clamp(0, 3650);
+    let tz = q.get("tz").and_then(|d| d.parse::<i64>().ok()).unwrap_or(0).clamp(-14 * 3600, 14 * 3600);
+    let stats = match tokio::task::spawn_blocking(move || store.dashboard(days, tz)).await {
         Ok(s) => s,
         Err(_) => return bad_request("Stats query failed.".into()),
     };
