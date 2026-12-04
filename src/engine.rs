@@ -1092,7 +1092,9 @@ fn statement_lines_to_txns(source: &str, lines: &[String], out: &mut Vec<Transac
                         Some(ColKind::Out) if txn.is_none() => txn = Some((a, Some(Direction::Debit))),
                         Some(ColKind::In) if txn.is_none() => txn = Some((a, Some(Direction::Credit))),
                         Some(ColKind::Amount) if txn.is_none() => {
-                            txn = Some((a, Some(if a.negative { Direction::Debit } else { Direction::Credit })))
+                            // Unsigned amounts: an explicit DEBIT/CREDIT (DR/CR) type word on the row wins.
+                            let dir = if a.negative { Direction::Debit } else { type_word(line).unwrap_or(Direction::Credit) };
+                            txn = Some((a, Some(dir)))
                         }
                         _ => {}
                     }
@@ -1227,6 +1229,19 @@ const CREDIT_WORDS: &[&str] = &[
     "deposit", "credit", "salary", "transfer from", "payment from", "received", "refund", "reversal",
     "inflow", "paid in", "received from", "interest", "income", "lodgement", "cashback",
 ];
+/// A whole-word transaction type on the row ("DEBIT", "CREDIT", "DR", "CR"), when exactly one side appears.
+fn type_word(line: &str) -> Option<Direction> {
+    let l = line.to_lowercase();
+    let words: Vec<&str> = l.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let d = words.iter().any(|w| *w == "debit" || *w == "dr");
+    let c = words.iter().any(|w| *w == "credit" || *w == "cr");
+    match (d, c) {
+        (true, false) => Some(Direction::Debit),
+        (false, true) => Some(Direction::Credit),
+        _ => None,
+    }
+}
+
 // Short bank codes only count as whole words ("CR" must not match "CROYDON").
 const DEBIT_CODES: &[&str] = &["dr", "pos", "atm", "dd", "so", "vis", "deb", "fpo", "cpt", "chq", "chg", "bp"];
 const CREDIT_CODES: &[&str] = &["cr", "fpi", "bgc", "dep"];
