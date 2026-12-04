@@ -4,4 +4,4 @@ Allow: /app
 Disallow: /admin
 Disallow: /api/
 
-Sitemap: https://yourstatementanalyzer.com/sitemap.xml
+Sitemap: https://statementanalyzer.xyz/sitemap.xml

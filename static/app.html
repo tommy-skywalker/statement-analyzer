@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Analyze a Bank Statement Online · Statement Analyzer</title>
 <meta name="description" content="Upload a bank statement, ask in plain English, and get an instant debit/credit breakdown. Processed in memory, deleted right after." />
-<link rel="canonical" href="https://yourstatementanalyzer.com/app" />
+<link rel="canonical" href="https://statementanalyzer.xyz/app" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <meta property="og:title" content="Statement Analyzer · Ask your statement anything" />
 <meta property="og:description" content="Upload a statement, ask a question, get an instant debit/credit breakdown." />
-<meta property="og:image" content="https://yourstatementanalyzer.com/og.png" />
-<meta property="og:url" content="https://yourstatementanalyzer.com/app" />
+<meta property="og:image" content="https://statementanalyzer.xyz/og.png" />
+<meta property="og:url" content="https://statementanalyzer.xyz/app" />
 <meta name="twitter:card" content="summary_large_image" />
 <style>
   /* Orbit LIGHT */
@@ -1010,7 +1010,7 @@ function shareCardCanvas(){
   }
   // footer
   x.fillStyle="rgba(255,255,255,.12)";x.fillRect(90,1712,W-180,2);
-  x.font="600 34px "+SANS;sp(0);x.fillStyle="#f5f5f7";x.fillText("yourstatementanalyzer.com",90,1790);
+  x.font="600 34px "+SANS;sp(0);x.fillStyle="#f5f5f7";x.fillText("statementanalyzer.xyz",90,1790);
   x.font="400 28px "+SANS;x.fillStyle="#86868b";x.textAlign="right";x.fillText("Any statement. Any question.",W-90,1790);
   x.textAlign="left";sp(0);
   return cv;
@@ -1243,7 +1243,7 @@ const WR=(function(){
     const nw=tw(x,num);x.fillStyle=C.muted;rtxt(x,"WRAPPED",W-L-nw-30,132);
     // footer
     x.fillStyle=C.hair;x.fillRect(L,1712,CW,2);
-    font(x,"600",28,TEXT,-.01);x.fillStyle=C.ink;txt(x,"yourstatementanalyzer.com",L,1790);
+    font(x,"600",28,TEXT,-.01);x.fillStyle=C.ink;txt(x,"statementanalyzer.xyz",L,1790);
     font(x,"400",24,TEXT,0);x.fillStyle=C.muted;rtxt(x,"Any statement. Any question.",W-L,1790);
   }
   /* the satellite riding the ring drifts while the card animates in */
@@ -1611,7 +1611,7 @@ const WR=(function(){
   async function save(){ download(await snapshot(),fileName()); }
   async function share(){
     const blob=await snapshot(),f=new File([blob],fileName(),{type:"image/png"});
-    try{ await navigator.share({files:[f],title:"My Statement Wrapped",text:"Made with yourstatementanalyzer.com"}); }
+    try{ await navigator.share({files:[f],title:"My Statement Wrapped",text:"Made with statementanalyzer.xyz"}); }
     catch(e){ if(e&&e.name!=="AbortError") download(blob,fileName()); }
   }
   (function wire(){

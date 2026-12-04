@@ -220,7 +220,7 @@ Liveness probe → `{"status":"ok", ...}`.
 | `MAX_UPLOAD_MB` | `25` | max upload size in MB (rejects larger to protect memory) |
 | `RATE_ANALYZE_PER_MIN` | `20` | per-IP `/api/analyze` requests per minute |
 | `RATE_FEEDBACK_PER_MIN` | `5` | per-IP `/api/feedback` requests per minute |
-| `ALLOWED_ORIGINS` | *(unset = permissive)* | comma-separated origins for CORS lockdown, e.g. `https://yourstatementanalyzer.com,https://www.yourstatementanalyzer.com` |
+| `ALLOWED_ORIGINS` | *(unset = permissive)* | comma-separated origins for CORS lockdown, e.g. `https://statementanalyzer.xyz,https://www.statementanalyzer.xyz` |
 | `SESSION_TTL_HOURS` | `12` | admin dashboard session lifetime |
 | `EVENTS_RETENTION_DAYS` | `365` | analytics (visits + analyses) older than this are pruned (boot + every 6h) |
 | `CACHE_TTL_MINUTES` | `20` | how long a parsed statement stays in memory for instant re-search before deletion |

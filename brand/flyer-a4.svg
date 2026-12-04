@@ -59,7 +59,7 @@
 
   <!-- footer -->
   <rect x="60" y="1450" width="1120" height="150" fill="#ffffff"/>
-  <text x="620" y="1520" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="46" font-weight="800" letter-spacing="-1" fill="#0a0a0a">yourstatementanalyzer.com</text>
+  <text x="620" y="1520" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="46" font-weight="800" letter-spacing="-1" fill="#0a0a0a">statementanalyzer.xyz</text>
   <text x="620" y="1566" text-anchor="middle" font-size="22" fill="#6b6b6b">Free to try · No signup · Business: babatomiwasokeyo@gmail.com</text>
   <text x="60" y="1680" font-size="18" fill="#4c555d">FAST · PRIVATE · DETERMINISTIC · NO AI GUESSWORK</text>
 </svg>
