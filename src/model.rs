@@ -57,6 +57,22 @@ pub struct MatchedTxn {
     pub amount: f64,
     pub direction: Direction,
     pub source: String,
+    /// Money moved between the holder's own wallet and savings (OPay OWealth, Spend & Save...).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
+}
+
+/// Savings shuffles inside the matched set, so the UI can show money from/to others separately.
+#[derive(Debug, Serialize, Default)]
+pub struct InternalStats {
+    pub in_total: f64,
+    pub in_count: usize,
+    pub out_total: f64,
+    pub out_count: usize,
+    pub in_formatted: String,
+    pub out_formatted: String,
+    pub external_in_formatted: String,
+    pub external_out_formatted: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -101,6 +117,7 @@ pub struct AnalysisResult {
     pub summary: Summary,
     pub debit: SideStats,
     pub credit: SideStats,
+    pub internal: InternalStats,
     pub matched: Vec<MatchedTxn>,
     pub matched_truncated: bool,
     pub warnings: Vec<String>,

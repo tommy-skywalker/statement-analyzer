@@ -271,6 +271,26 @@ pub fn analyze_parsed(doc: &ParsedDoc, query: &str) -> AnalysisResult {
         _ => None,
     };
 
+    // Savings shuffles (wallet <-> own savings) inside the matched set.
+    let mut internal = InternalStats::default();
+    for t in matched.iter() {
+        if is_internal(&t.description) {
+            if t.direction == Direction::Credit {
+                internal.in_total += t.amount;
+                internal.in_count += 1;
+            } else {
+                internal.out_total += t.amount;
+                internal.out_count += 1;
+            }
+        }
+    }
+    internal.in_total = round2(internal.in_total);
+    internal.out_total = round2(internal.out_total);
+    internal.in_formatted = fmt_money(&sym, internal.in_total);
+    internal.out_formatted = fmt_money(&sym, internal.out_total);
+    internal.external_in_formatted = fmt_money(&sym, credit_stats.total - internal.in_total);
+    internal.external_out_formatted = fmt_money(&sym, debit_stats.total - internal.out_total);
+
     // Build matched list for the UI.
     let mut matched_out: Vec<MatchedTxn> = Vec::new();
     for t in matched.iter().take(MATCHED_CAP) {
@@ -281,6 +301,7 @@ pub fn analyze_parsed(doc: &ParsedDoc, query: &str) -> AnalysisResult {
             amount: round2(t.amount),
             direction: t.direction,
             source: t.source.clone(),
+            internal: is_internal(&t.description),
         });
     }
     let matched_truncated = matched.len() > MATCHED_CAP;
@@ -314,6 +335,7 @@ pub fn analyze_parsed(doc: &ParsedDoc, query: &str) -> AnalysisResult {
         },
         debit: debit_stats,
         credit: credit_stats,
+        internal,
         matched: matched_out,
         matched_truncated,
         warnings,
@@ -1275,6 +1297,20 @@ const CREDIT_WORDS: &[&str] = &[
     "deposit", "credit", "salary", "transfer from", "payment from", "received", "refund", "reversal",
     "inflow", "paid in", "received from", "interest", "income", "lodgement", "cashback",
 ];
+/// Money moving between the account holder's own wallet and savings: OPay sweeps every
+/// payment in to OWealth and pulls it back before each spend ("Withdrawal and Payment"),
+/// so the same naira shows up in and out many times. Interest earned is real income.
+const INTERNAL_WORDS: &[&str] = &[
+    "auto-save", "autosave", "auto save", "owealth", "spend & save", "spend and save", "spend+save", "spend + save",
+    "withdrawal and payment", "safebox", "safe box", "target save", "target savings", "fixed save", "fixed savings",
+    "cashbox", "savings deposit", "savings withdrawal", "transfer to savings", "transfer from savings",
+    "savings top up", "savings top-up", "to savings account", "from savings account",
+];
+pub(crate) fn is_internal(description: &str) -> bool {
+    let l = description.to_lowercase();
+    !l.contains("interest") && INTERNAL_WORDS.iter().any(|w| l.contains(w))
+}
+
 /// "Total Debits 2,154,988.75" / "Total Credits 2,154,990.35" printed on the statement itself.
 /// Returns (total out, total in) when both are found.
 fn statement_summary(text: &str) -> Option<(f64, f64)> {
@@ -1550,6 +1586,7 @@ fn error_result(filename: &str, query: &str, size: usize, msg: String) -> Analys
         },
         debit: empty_side("Debit"),
         credit: empty_side("Credit"),
+        internal: InternalStats::default(),
         matched: vec![],
         matched_truncated: false,
         warnings: vec![msg],
@@ -1628,6 +1665,16 @@ mod tests {
         assert_eq!(r.credit.count, 3, "credit count");
         assert!((r.debit.total - 3200.0).abs() < 0.01, "debit total {}", r.debit.total);
         assert!((r.credit.total - 3558.0).abs() < 0.01, "credit total {}", r.credit.total);
+    }
+
+    #[test]
+    fn savings_sweeps_are_internal_but_interest_is_not() {
+        assert!(is_internal("Withdrawal and Payment "));
+        assert!(is_internal("Auto-save to OWealth Balance"));
+        assert!(is_internal("Spend & Save Deposit"));
+        assert!(!is_internal("OWealth Interest Earned"));
+        assert!(!is_internal("Transfer from EMEKA OBI | GTBank"));
+        assert!(!is_internal("POS CHICKEN REPUBLIC"));
     }
 
     #[test]

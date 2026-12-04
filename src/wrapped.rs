@@ -433,13 +433,24 @@ fn ranked(map: HashMap<String, Agg>, whole: f64, take: usize) -> Vec<Ranked> {
 
 /// Build the Wrapped summary. `None` when there is too little to say.
 pub fn build(doc: &ParsedDoc) -> Option<Wrapped> {
-    let debits: Vec<&Transaction> = doc.txns.iter().filter(|t| t.direction == Direction::Debit).collect();
-    let credits: Vec<&Transaction> = doc.txns.iter().filter(|t| t.direction == Direction::Credit).collect();
+    let mut debits: Vec<&Transaction> = doc.txns.iter().filter(|t| t.direction == Direction::Debit).collect();
+    let mut credits: Vec<&Transaction> = doc.txns.iter().filter(|t| t.direction == Direction::Credit).collect();
+
+    // Sweep accounts (OPay OWealth): money goes to savings and comes straight back before
+    // each spend. Those round trips are not spending or income; only what stayed saved counts.
+    let back_from_savings: f64 = credits.iter().filter(|t| crate::engine::is_internal(&t.description)).map(|t| t.amount).sum();
+    let mut net_saved = 0.0;
+    if back_from_savings > 0.0 {
+        let to_savings: f64 = debits.iter().filter(|t| crate::engine::is_internal(&t.description)).map(|t| t.amount).sum();
+        net_saved = (to_savings - back_from_savings).max(0.0);
+        debits.retain(|t| !crate::engine::is_internal(&t.description));
+        credits.retain(|t| !crate::engine::is_internal(&t.description));
+    }
     if debits.is_empty() || debits.len() + credits.len() < 5 {
         return None;
     }
 
-    let out: f64 = debits.iter().map(|t| t.amount).sum();
+    let out: f64 = debits.iter().map(|t| t.amount).sum::<f64>() + net_saved;
     let inflow: f64 = credits.iter().map(|t| t.amount).sum();
 
     let dates: Vec<NaiveDate> = doc.txns.iter().filter_map(|t| t.date).collect();
@@ -506,6 +517,13 @@ pub fn build(doc: &ParsedDoc) -> Option<Wrapped> {
             };
             buckets[b] += 1;
         }
+    }
+
+    if net_saved > 0.0 {
+        let def = CATS.iter().find(|c| c.key == "savings").expect("savings category");
+        let e = cats.entry(def.key).or_insert((def, 0.0, 0));
+        e.1 += net_saved;
+        e.2 += 1;
     }
 
     // ---- who paid in ----

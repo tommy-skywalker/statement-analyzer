@@ -125,6 +125,11 @@
   .stat .big{font-size:clamp(18px,2.4vw,26px);font-weight:770;letter-spacing:-.02em;line-height:1.15;overflow-wrap:anywhere;word-break:break-word;font-variant-numeric:tabular-nums}
   .stat .big.green{color:var(--green)} .stat .big.red{color:var(--red)}
   .stat .foot{margin-top:6px;font-size:13px;color:var(--muted)}
+  .svnote{display:block;margin-top:8px;padding-top:8px;border-top:1px solid var(--line-2,rgba(255,255,255,.08));font-size:12.5px;line-height:1.45}
+  .svnote b{color:var(--ink);font-weight:600}
+  .svtag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;padding:2px 7px;border-radius:999px;margin-right:7px;vertical-align:1px;
+    background:rgba(91,141,239,.16);color:#a9c2ff}
+  [data-theme="light"] .svtag{background:rgba(47,95,196,.1);color:#2f5fc4}
   .delta{display:inline-flex;align-items:center;gap:4px;font-weight:700;font-size:12px;padding:2px 8px;border-radius:999px}
   .delta.up{background:var(--green-bg);color:var(--green)} .delta.down{background:var(--red-bg);color:var(--red)}
 
@@ -711,8 +716,8 @@ function render(d){
 
   const net=d.summary.net_amount, netPos=net>=0;
   $("stats").innerHTML = `
-    ${statCard("green",svic("i-up"),"Money in · Credit",d.credit.total_formatted,`${fmtInt(d.credit.count)} transactions`)}
-    ${statCard("red",svic("i-down"),"Money out · Debit",d.debit.total_formatted,`${fmtInt(d.debit.count)} transactions`)}
+    ${statCard("green",svic("i-up"),"Money in · Credit",d.credit.total_formatted,`${fmtInt(d.credit.count)} transactions`+savingsNote(d,"in"))}
+    ${statCard("red",svic("i-down"),"Money out · Debit",d.debit.total_formatted,`${fmtInt(d.debit.count)} transactions`+savingsNote(d,"out"))}
     ${statCard("purple",svic("i-swap"),"Net flow",d.summary.net_formatted,
        `<span class="delta ${netPos?'up':'down'}">${netPos?'▲ surplus':'▼ deficit'}</span> over ${d.summary.overall_duration?escapeHtml(d.summary.overall_duration.human):'··'}`,
        netPos?'green':'red')}`;
@@ -737,7 +742,7 @@ function render(d){
   $("txBody").innerHTML = tx.length ? tx.map(t=>`
     <tr>
       <td class="date">${t.date?escapeHtml(t.date):"··"}${t.time?' <span class="tm">'+escapeHtml(t.time)+'</span>':''}</td>
-      <td class="desc" title="${escapeHtml(t.description)}">${escapeHtml(t.description)}</td>
+      <td class="desc" title="${escapeHtml(t.description)}">${t.internal?'<span class="svtag" title="Moved between your wallet and your own savings">Savings</span>':''}${escapeHtml(t.description)}</td>
       <td class="src c-src" title="${escapeHtml(t.source)}">${escapeHtml(sourceShort(t.source))}</td>
       <td class="c-type"><span class="pill ${t.direction}"><span class="dot"></span>${cap(t.direction)}</span></td>
       <td class="amt ${t.direction==='credit'?'green':'red'}">${t.direction==='credit'?'+':'−'}${sym}${fmtNum(t.amount)}</td>
@@ -749,6 +754,7 @@ function render(d){
     <div class="netlabel">Net flow across ${fmtInt(d.summary.matched_transactions)} matched transactions</div>
     <div class="brow"><span class="k">Total credit (in)</span><span class="v green">+${escapeHtml(stripSign(d.credit.total_formatted))}</span></div>
     <div class="brow"><span class="k">Total debit (out)</span><span class="v red">−${escapeHtml(stripSign(d.debit.total_formatted))}</span></div>
+    ${savingsRows(d,sym)}
     <div class="brow"><span class="k">Credit transactions</span><span class="v">${fmtInt(d.credit.count)}</span></div>
     <div class="brow"><span class="k">Debit transactions</span><span class="v">${fmtInt(d.debit.count)}</span></div>
     <div class="brow"><span class="k">Activity period</span><span class="v">${d.summary.overall_duration?escapeHtml(d.summary.overall_duration.human):'··'}</span></div>
@@ -778,6 +784,19 @@ function render(d){
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
+/* Savings shuffles (OPay OWealth, Spend & Save...): the same money moving between the
+   wallet and the holder's own savings. Show what came from / went to other people. */
+function savingsNote(d,side){
+  const i=d.internal; if(!i) return "";
+  if(side==="in" && i.in_total>0) return `<span class="svnote"><b>${escapeHtml(i.external_in_formatted)}</b> from others · ${escapeHtml(i.in_formatted)} back from your savings</span>`;
+  if(side==="out" && i.out_total>0) return `<span class="svnote"><b>${escapeHtml(i.external_out_formatted)}</b> spent or sent · ${escapeHtml(i.out_formatted)} moved to your savings</span>`;
+  return "";
+}
+function savingsRows(d,sym){
+  const i=d.internal; if(!i||(!i.in_total&&!i.out_total)) return "";
+  return `<div class="brow"><span class="k">From others (excl. savings)</span><span class="v green">+${escapeHtml(stripSign(i.external_in_formatted))}</span></div>
+    <div class="brow"><span class="k">Spent or sent (excl. savings)</span><span class="v red">−${escapeHtml(stripSign(i.external_out_formatted))}</span></div>`;
+}
 function statCard(color,icon,label,value,foot,valColor){
   return `<div class="stat">
     <div class="top"><span class="ic ${color}">${icon}</span>${label}</div>
