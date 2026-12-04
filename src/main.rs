@@ -12,11 +12,12 @@ mod parsers;
 mod security;
 mod store;
 mod util;
+mod wrapped;
 #[cfg(test)]
 mod uk_tests;
 
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Json, Response},
@@ -184,10 +185,12 @@ async fn main() {
         .route("/favicon.png", get(favicon_png))
         .route("/apple-touch-icon.png", get(apple_touch_icon))
         .route("/og.png", get(og_image))
+        .route("/img/:name", get(site_image))
         .route("/robots.txt", get(robots))
         .route("/sitemap.xml", get(sitemap))
         .route("/health", get(health))
         .route("/api/analyze", post(analyze))
+        .route("/api/wrapped", post(wrapped_summary))
         .route("/api/track", post(track))
         .route("/api/feedback", post(feedback))
         .route("/api/admin/login", post(admin_login))
@@ -252,6 +255,30 @@ async fn apple_touch_icon() -> impl IntoResponse {
         [(axum::http::header::CONTENT_TYPE, "image/png"), (axum::http::header::CACHE_CONTROL, CACHE_DAY)],
         include_bytes!("../static/apple-touch-icon.png").as_slice(),
     )
+}
+
+/// Landing page imagery (real screenshots of the app), embedded in the binary.
+async fn site_image(Path(name): Path<String>) -> Response {
+    let bytes: &'static [u8] = match name.as_str() {
+        "phone-01.webp" => include_bytes!("../static/img/phone-01.webp").as_slice(),
+        "phone-03.webp" => include_bytes!("../static/img/phone-03.webp").as_slice(),
+        "phone-06.webp" => include_bytes!("../static/img/phone-06.webp").as_slice(),
+        "phone-10.webp" => include_bytes!("../static/img/phone-10.webp").as_slice(),
+        "phone-11.webp" => include_bytes!("../static/img/phone-11.webp").as_slice(),
+        "card-01.webp" => include_bytes!("../static/img/card-01.webp").as_slice(),
+        "card-03.webp" => include_bytes!("../static/img/card-03.webp").as_slice(),
+        "card-04.webp" => include_bytes!("../static/img/card-04.webp").as_slice(),
+        "card-06.webp" => include_bytes!("../static/img/card-06.webp").as_slice(),
+        "card-07.webp" => include_bytes!("../static/img/card-07.webp").as_slice(),
+        "card-10.webp" => include_bytes!("../static/img/card-10.webp").as_slice(),
+        "card-11.webp" => include_bytes!("../static/img/card-11.webp").as_slice(),
+        _ => return not_found().await.into_response(),
+    };
+    (
+        [(axum::http::header::CONTENT_TYPE, "image/webp"), (axum::http::header::CACHE_CONTROL, CACHE_DAY)],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn og_image() -> impl IntoResponse {
@@ -492,6 +519,41 @@ struct FeedbackBody {
     review: Option<String>,
     would_pay: Option<String>,
     price: Option<String>,
+}
+
+// ----------------------------- statement wrapped -----------------------------
+
+#[derive(Deserialize)]
+struct WrappedBody {
+    cache_id: Option<String>,
+}
+
+/// Story-style summary of a statement that was already parsed by /api/analyze.
+async fn wrapped_summary(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(body): Json<WrappedBody>,
+) -> Response {
+    let ip = security::client_ip(&headers, Some(peer));
+    if !st.analyze_limiter.check(&ip) {
+        return too_many();
+    }
+    let id = body.cache_id.unwrap_or_default();
+    let cached = st.analysis_cache.lock().ok().and_then(|mut c| c.get(&id));
+    let Some(doc) = cached else {
+        return Json(json!({ "ok": false, "cache_miss": true, "error": "Session expired, re-analysing file." }))
+            .into_response();
+    };
+    match tokio::task::spawn_blocking(move || wrapped::build(&doc)).await {
+        Ok(Some(w)) => Json(w).into_response(),
+        Ok(None) => Json(json!({
+            "ok": false,
+            "error": "Not enough money in and out in this statement to build a Wrapped. Try a longer statement."
+        }))
+        .into_response(),
+        Err(e) => bad_request(format!("Wrapped task failed: {e}")),
+    }
 }
 
 // ----------------------------- visit tracking -----------------------------
